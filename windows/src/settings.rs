@@ -3,13 +3,14 @@
 
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_MULTI_SZ, RRF_RT_REG_SZ,
-    RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    HKEY, HKEY_CURRENT_USER, KEY_READ, REG_DWORD, RRF_RT_REG_DWORD, RRF_RT_REG_MULTI_SZ,
+    RRF_RT_REG_SZ, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW,
 };
 use windows::core::{HSTRING, Owned, PWSTR};
 
 /// Value naming games that defer breaks while in the foreground.
 pub const PROTECTED_GAMES: &str = "ProtectedGameExecutables";
+pub const INTERVAL: &str = "IntervalMinutes";
 
 /// Where the Xbox Game Bar records the games it has recognised.
 pub const GAME_BAR_GAMES: &str = "System\\GameConfigStore\\Children";
@@ -132,21 +133,40 @@ pub fn protected_games(key: &str) -> Vec<String> {
 
 /// Whether the taskbar uses the light theme, so the icon should be dark.
 pub fn light_taskbar() -> bool {
-    let mut light = 0u32;
+    dword(PERSONALIZE, "SystemUsesLightTheme").is_some_and(|light| light != 0)
+}
+
+pub fn dword(key: &str, name: &str) -> Option<u32> {
+    let mut value = 0u32;
     let mut bytes = 4u32;
-    // SAFETY: `light` is a writable DWORD of `bytes` bytes.
+    // SAFETY: `value` is a writable DWORD of `bytes` bytes.
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            &HSTRING::from(PERSONALIZE),
-            &HSTRING::from("SystemUsesLightTheme"),
+            &HSTRING::from(key),
+            &HSTRING::from(name),
             RRF_RT_REG_DWORD,
             None,
-            Some((&raw mut light).cast()),
+            Some((&raw mut value).cast()),
             Some(&raw mut bytes),
         )
     };
-    status == ERROR_SUCCESS && light != 0
+    (status == ERROR_SUCCESS && bytes == 4).then_some(value)
+}
+
+pub fn set_dword(key: &str, name: &str, value: u32) -> bool {
+    // SAFETY: Windows copies all four bytes of the live DWORD during the call.
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &HSTRING::from(name),
+            REG_DWORD.0,
+            Some((&raw const value).cast()),
+            4,
+        )
+    };
+    status == ERROR_SUCCESS
 }
 
 #[cfg(test)]
@@ -160,6 +180,20 @@ mod tests {
             .output()
             .map(|output| output.status);
         assert!(status.is_ok_and(|status| status.success()), "reg {args:?}");
+    }
+
+    #[test]
+    fn writes_and_rereads_a_preference_in_a_new_key() {
+        let key = format!(
+            "Software\\io.github.napolitain.drink.test-prefs-{}",
+            std::process::id()
+        );
+        assert_eq!(dword(&key, INTERVAL), None);
+        assert!(set_dword(&key, INTERVAL, 75));
+        assert_eq!(dword(&key, INTERVAL), Some(75));
+        assert!(set_dword(&key, INTERVAL, 30));
+        assert_eq!(dword(&key, INTERVAL), Some(30));
+        reg(&["delete", &format!("HKCU\\{key}"), "/f"]);
     }
 
     #[test]

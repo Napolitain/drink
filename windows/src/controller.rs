@@ -229,6 +229,8 @@ pub struct Status {
     pub microphone_unavailable: bool,
     /// Whether a manual pause is in effect.
     pub paused: bool,
+    /// Currently selected reminder interval.
+    pub interval_minutes: u32,
 }
 
 /// Owns the scheduler and turns observations into plans.
@@ -244,6 +246,17 @@ impl Controller {
         Self {
             scheduler: Scheduler::new(now),
         }
+    }
+
+    /// Select a reminder preset without interrupting an active break or pause.
+    pub fn set_interval(&mut self, now: u64, minutes: u32) {
+        self.scheduler.set_interval(now, minutes);
+    }
+
+    /// Currently selected reminder interval in minutes.
+    #[must_use]
+    pub const fn interval_minutes(&self) -> u32 {
+        self.scheduler.interval_minutes()
     }
 
     /// Advance the scheduler. `overlay_shown` is whether break windows were
@@ -347,6 +360,7 @@ impl Controller {
             text,
             microphone_unavailable: seen.microphone == Input::Unavailable,
             paused: s.paused(),
+            interval_minutes: self.interval_minutes(),
         }
     }
 }
@@ -652,6 +666,16 @@ mod tests {
         c.restart(50);
         assert!(!c.pending());
         assert_eq!(c.update(50, &SEEN, false).wake, Some(INTERVAL));
+    }
+
+    #[test]
+    fn choosing_an_interval_updates_the_menu_and_the_next_wake_together() {
+        let mut c = Controller::new(0);
+        c.set_interval(1_000, 75);
+        let status = c.status(1_000, &SEEN);
+        assert_eq!(status.interval_minutes, 75);
+        assert_eq!(status.text, "Next break in 75 min");
+        assert_eq!(c.update(1_000, &SEEN, false).wake, Some(75 * 60_000));
     }
 
     #[test]

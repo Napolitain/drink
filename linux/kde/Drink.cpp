@@ -6,8 +6,11 @@
 #include <chrono>
 
 namespace kde {
-Drink::Drink(AppImageUpdate *updates, std::function<std::uint64_t()> clock)
-    : now(std::move(clock)), scheduler(drink::new_scheduler(now())) {
+Drink::Drink(bool development, AppImageUpdate *updates,
+             std::function<std::uint64_t()> clock)
+    : now(std::move(clock)), scheduler(drink::new_scheduler(now())),
+      settings(development), foreground(settings.protectedGames()) {
+    scheduler->set_interval(now(), settings.intervalMinutes());
     timer.setSingleShot(true);
     timer.setTimerType(Qt::PreciseTimer);
     connect(&timer, &QTimer::timeout, this, &Drink::update);
@@ -49,7 +52,9 @@ void Drink::setupMenu(AppImageUpdate *updates) {
     status = menu.addAction(QString());
     micStatus = menu.addAction("Microphone status unavailable");
     gameStatus = menu.addAction("Foreground game status unavailable");
-    for (auto *label : {status, micStatus, gameStatus}) {
+    saveError = menu.addAction("Could not save setting");
+    saveError->setVisible(false);
+    for (auto *label : {status, micStatus, gameStatus, saveError}) {
         label->setEnabled(false);
     }
     menu.addSeparator();
@@ -65,6 +70,7 @@ void Drink::setupMenu(AppImageUpdate *updates) {
         }
         update();
     });
+    addIntervals(menu);
     menu.addSeparator();
     if (updates != nullptr && updates->enabled()) {
         auto *action = menu.addAction(updates->menuText(), updates, [updates] {
@@ -86,6 +92,43 @@ void Drink::setupMenu(AppImageUpdate *updates) {
     menu.addAction("Quit " + QCoreApplication::applicationName(), qApp,
                    &QCoreApplication::quit);
     connect(&menu, &QMenu::aboutToShow, this, &Drink::refreshMenu);
+}
+
+static QString intervalTitle(std::uint32_t minutes) {
+    if (minutes < 60) {
+        return QString("%1 minutes").arg(minutes);
+    }
+    return minutes == 60 ? QString("1 hour")
+                         : QString("1 hour %1 minutes").arg(minutes - 60);
+}
+
+void Drink::addIntervals(QMenu &menu) {
+    auto *choices = menu.addMenu("Break every");
+    for (const auto minutes : drink::interval_options()) {
+        auto *choice = choices->addAction(intervalTitle(minutes));
+        intervals.addAction(choice);
+        choice->setData(minutes);
+        choice->setCheckable(true);
+        choice->setChecked(minutes == scheduler->interval_minutes());
+    }
+    connect(&intervals, &QActionGroup::triggered, this,
+            [this](QAction *choice) {
+                const auto minutes = choice->data().toUInt();
+                if (minutes == scheduler->interval_minutes()) {
+                    return;
+                }
+                const bool saved = settings.saveInterval(minutes);
+                saveError->setVisible(!saved);
+                if (saved) {
+                    scheduler->set_interval(now(), minutes);
+                    update();
+                } else {
+                    for (auto *item : intervals.actions()) {
+                        item->setChecked(item->data().toUInt() ==
+                                         scheduler->interval_minutes());
+                    }
+                }
+            });
 }
 
 void Drink::connectAudio() {

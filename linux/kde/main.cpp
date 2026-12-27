@@ -24,8 +24,9 @@ constexpr auto name = development ? "Drink Dev" : "Drink";
 int runReminder(kde::AppImageUpdate *updates = nullptr) {
     std::unique_ptr<kde::Drink> reminder;
     kde::Instance instance(development);
-    QObject::connect(&instance, &kde::Instance::activate,
-                     [&] { reminder = std::make_unique<kde::Drink>(updates); });
+    QObject::connect(&instance, &kde::Instance::activate, [&] {
+        reminder = std::make_unique<kde::Drink>(development, updates);
+    });
     QObject::connect(&instance, &kde::Instance::deactivate,
                      [&] { reminder.reset(); });
     switch (instance.start()) {

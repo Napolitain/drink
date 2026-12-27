@@ -5,6 +5,8 @@
 #include <QObject>
 #include <QTemporaryFile>
 #include <QTimer>
+#include <string>
+#include <vector>
 
 namespace kde {
 inline constexpr auto busName = "io.github.napolitain.Drink";
@@ -16,7 +18,7 @@ class Foreground : public QObject, protected QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "io.github.napolitain.Drink.Foreground")
 public:
-    Foreground();
+    explicit Foreground(const std::vector<std::string> &games = {});
     ~Foreground() override;
     [[nodiscard]] bool isAvailable() const { return available; }
     [[nodiscard]] bool gameActive() const { return active; }

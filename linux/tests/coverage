@@ -36,7 +36,8 @@ linux/tests/plasma-session "$build"
 "$profdata" merge -sparse "$raw" -o "$build/coverage.profdata"
 
 objects=("$build/drink-kde" -object "$build/test-programs/drink-kde-dev"
-    -object "$build/capture-test" -object "$build/plasma-test" -object "$build/appimage-update-test")
+    -object "$build/capture-test" -object "$build/settings-test"
+    -object "$build/plasma-test" -object "$build/appimage-update-test")
 mapfile -d '' -t sources < <(
     find "$PWD/linux" -path "$PWD/linux/tests" -prune -o -type f \
         \( -name '*.cpp' -o -name '*.cc' -o -name '*.cxx' -o -name '*.h' -o -name '*.hpp' -o -name '*.hh' -o -name '*.hxx' \) -print0 | sort -z

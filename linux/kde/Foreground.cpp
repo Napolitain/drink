@@ -7,7 +7,6 @@
 #include <QDBusServiceWatcher>
 #include <QFileInfo>
 #include <QRegularExpression>
-#include <QSettings>
 #include <QStandardPaths>
 #include <algorithm>
 
@@ -55,12 +54,14 @@ bool isGame(const QString &desktopFile, const QString &resourceClass,
            std::ranges::any_of(ids, hasGameCategory);
 }
 
-Foreground::Foreground()
+Foreground::Foreground(const std::vector<std::string> &games)
     : script(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) +
              "/drink-XXXXXX.js"),
-      configured(QSettings().value("ProtectedGames").toStringList()),
       watch(kwin, QDBusConnection::sessionBus(),
             QDBusServiceWatcher::WatchForOwnerChange) {
+    for (const auto &game : games) {
+        configured.append(QString::fromStdString(game));
+    }
     auto bus = QDBusConnection::sessionBus();
     QFile source(":/drink/foreground.js");
     if (!source.open(QIODevice::ReadOnly) || !script.open()) {

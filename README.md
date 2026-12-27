@@ -1,6 +1,12 @@
 # Drink
 
-Drink is a water-break reminder. Native adapters run in the KDE Plasma system tray on Wayland, the macOS menu bar and the Windows 11 notification area. Every 30 minutes it covers the displays for 30 seconds so you can get water, blink and look away. When a reminder falls during a call or game, it waits for a suitable moment.
+Drink is a water-break reminder. Native adapters run in the KDE Plasma system tray on Wayland, the macOS menu bar and the Windows 11 notification area. By default it covers the displays for 30 seconds every 30 minutes so you can get water, blink and look away. When a reminder falls during a call or game, it waits for a suitable moment.
+
+## Choose the reminder interval
+
+Open the water drop and choose **Break every**. Select **30 minutes**, **45 minutes**, **1 hour**, **1 hour 15 minutes** or **1 hour 30 minutes**. The checkmark shows the saved choice. Drink remembers the interval across launches and upgrades. Drink Dev keeps its own settings.
+
+A new choice starts a fresh countdown. Selecting the same interval leaves the deadline alone. A pause, a break already due or a visible break keeps its current timing. The next countdown uses your choice, including after wake, unlock or manual resume. Breaks still last 30 seconds.
 
 ## Run on KDE Plasma
 
@@ -37,12 +43,15 @@ On NixOS with the repository's Rust toolchain available, build with `nix-shell -
 
 Open the water drop in the system tray for **Take break now**, **Pause for 1 hour**, **Resume** or **Quit Drink**. Hold Escape for two seconds to end a break early. Drink observes active PipeWire routes from audio sources, including non-default headsets. Recording a speaker monitor allows breaks. A KWin script observes the foreground app while Drink runs. It recognizes desktop entries in the Game category and Steam game window classes such as `steam_app_1234`. The Steam launcher alone allows breaks.
 
-For a game that Plasma cannot identify, add its desktop ID or window class to `~/.config/Napolitain/Drink.conf` (under `$XDG_CONFIG_HOME` if set) and relaunch Drink. Drink Dev reads `Drink Dev.conf` in the same directory.
+Linux preferences live in `$XDG_CONFIG_HOME/drink/drink.conf`, normally `~/.config/drink/drink.conf`. Drink Dev uses `drink-dev.conf` in the same directory. To protect a game that Plasma cannot identify, add its desktop ID or window class to `ProtectedGames` and relaunch Drink. For example, this file sets a 45-minute interval and protects two games.
 
 ```ini
 [General]
+IntervalMinutes=45
 ProtectedGames=org.example.Game, another-game.exe
 ```
+
+If `ProtectedGames` is absent, Drink still reads it from the old `Napolitain/Drink.conf` or `Napolitain/Drink Dev.conf` under the same config home. Set `ProtectedGames=` to clear the list. Drink reads managed symlinks and read-only files but leaves them intact. If a preference cannot be saved, the tray reports the error and keeps the previous selection.
 
 ## Run on macOS
 
@@ -56,7 +65,7 @@ To switch to a development build, run the following command from the checkout wi
 macos/build --dev
 ```
 
-**Drink Dev** uses its own preferences and has no release updates. On launch, it temporarily quits a running release. Choose **Quit Drink Dev** to reopen that same release in the background. You can also switch back by opening the installed Drink app. The release starts a fresh 30-minute interval. If it was already closed, it stays closed. The interactive smoke test uses the same handoff. Only one development or smoke session runs at a time. To build without switching, run `macos/build`; opening `target/Drink Dev.app` later performs the handoff.
+**Drink Dev** uses its own preferences and has no release updates. On launch, it temporarily quits a running release. Choose **Quit Drink Dev** to reopen that same release in the background. You can also switch back by opening the installed Drink app. The release starts a fresh interval using its saved setting. If it was already closed, it stays closed. The interactive smoke test uses the same handoff. Only one development or smoke session runs at a time. To build without switching, run `macos/build`; opening `target/Drink Dev.app` later performs the handoff.
 
 Click the water drop in the menu bar for **Take break now**, **Pause for 1 hour**, **Resume** or **Quit Drink**. Take break now respects protected activities. Hold Escape for two seconds to end a visible break early. To launch at login, copy the bundle to Applications and add Drink under System Settings → General → Login Items.
 
@@ -78,7 +87,7 @@ To switch to a development build, run the following command from the checkout wi
 windows\build.ps1 -Dev
 ```
 
-**Drink Dev** uses its own preferences and has no release updates. On launch, it temporarily closes a running release. Choose **Quit Drink Dev** to reopen that same release; it also reopens if Drink Dev crashes. Opening the installed Drink closes Drink Dev. The release starts a fresh 30-minute interval, and if it was already closed, it stays closed. Only one development or smoke session runs at a time. To build without switching, run `windows\build.ps1`; opening `target\Drink Dev.exe` later performs the handoff.
+**Drink Dev** uses its own preferences and has no release updates. On launch, it temporarily closes a running release. Choose **Quit Drink Dev** to reopen that same release; it also reopens if Drink Dev crashes. Opening the installed Drink closes Drink Dev. The release starts a fresh interval using its saved setting, and if it was already closed, it stays closed. Only one development or smoke session runs at a time. To build without switching, run `windows\build.ps1`; opening `target\Drink Dev.exe` later performs the handoff.
 
 Click the water drop in the notification area for the same menu as on macOS. Windows 11 may first place it in the overflow area; to keep it visible, turn it on under Settings → Personalization → Taskbar → Other system tray icons. Hold Escape for two seconds to end a visible break early. Switching to another app, or Alt+F4, also ends it. To launch at login, add a shortcut to `Drink.exe` in the folder that `shell:startup` opens.
 
@@ -127,13 +136,13 @@ The proof of concept (PoC) uses the following defaults.
 - Skip interruptions while the desktop is locked or asleep. Start a fresh interval on unlock or wake. A break interrupted by a newly active microphone or game should close promptly and become pending again.
 - Ordinary clicks and typing should land on the overlay. Holding Escape for two seconds should end the break early. Keep OS shortcuts available and restore focus to the previous app if the user has not switched elsewhere.
 
-For example, a break due at 10:30 during a call that ends at 10:47 appears at 10:47:10. The overlay closes at 10:47:40 and the next break is due at 11:17:40.
+With the default interval, a break due at 10:30 during a call that ends at 10:47 appears at 10:47:10. The overlay closes at 10:47:40 and the next break is due at 11:17:40.
 
 ## Platform design
 
 Use one Rust scheduling core. It consumes clock, session, and activity events and decides when to show or close the overlay. The desktop adapter owns the windows, menu and activity observations. Each detector reports active, clear or unavailable, plus a reason the menu can display. An unavailable detector leaves the timer usable. A manual pause covers cases such as listening to a meeting with the microphone disconnected.
 
-The Plasma adapter uses Qt 6 and the same CXX interface as the Mac adapter. LayerShellQt anchors an opaque surface to all four edges of each output and requests keyboard focus. The KWin observer restores the previous window when the last surface closes if the user has stayed on the same app, desktop and activity. Plasma's screen locker and systemd-logind supply lock and sleep events. The reusable PipeWire observer under `linux/` listens for registry and link changes on a pollable file descriptor. It traces active links upstream from recording streams and excludes sink and monitor paths. It retries a lost connection. Qt and KWin integration live under `linux/kde/`. [LayerShellQt](https://invent.kde.org/plasma/layer-shell-qt) · [WirePlumber routing](https://pipewire.pages.freedesktop.org/wireplumber/policies/linking.html) · [KWin scripting API](https://develop.kde.org/docs/plasma/kwin/api/)
+The Plasma adapter uses Qt 6 and the same CXX interface as the Mac adapter. LayerShellQt anchors an opaque surface to all four edges of each output and requests keyboard focus. The KWin observer restores the previous window when the last surface closes if the user has stayed on the same app, desktop and activity. Plasma's screen locker and systemd-logind supply lock and sleep events. The Linux settings reader and writer under `linux/` use no desktop toolkit. The reusable PipeWire observer under `linux/` listens for registry and link changes on a pollable file descriptor. It traces active links upstream from recording streams and excludes sink and monitor paths. It retries a lost connection. Qt and KWin integration live under `linux/kde/`. [LayerShellQt](https://invent.kde.org/plasma/layer-shell-qt) · [WirePlumber routing](https://pipewire.pages.freedesktop.org/wireplumber/policies/linking.html) · [KWin scripting API](https://develop.kde.org/docs/plasma/kwin/api/)
 
 The Mac adapter uses the AppKit run loop, one-shot timers and native display, session, foreground-app and Core Audio notifications. A failed audio subscription is retried. Objective-C++ calls the shared Rust scheduler through a small CXX bridge. The rendered message uses AppKit text controls. The core has zero runtime crate dependencies.
 

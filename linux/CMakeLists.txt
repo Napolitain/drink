@@ -27,12 +27,15 @@ add_library(drink-audio STATIC CaptureGraph.cpp Microphone.cpp)
 target_link_libraries(drink-audio PRIVATE PkgConfig::PipeWire)
 target_include_directories(drink-audio PUBLIC "${PROJECT_SOURCE_DIR}")
 
+add_library(drink-settings STATIC Settings.cpp)
+target_include_directories(drink-settings PUBLIC "${PROJECT_SOURCE_DIR}")
+
 add_library(drink-plasma STATIC kde/AppImageUpdate.cpp kde/BreakWindows.cpp kde/Drink.cpp kde/Foreground.cpp
     kde/Instance.cpp kde/Session.cpp)
 set_target_properties(drink-plasma PROPERTIES AUTOMOC ON)
 add_dependencies(drink-plasma scheduler)
 target_include_directories(drink-plasma PUBLIC kde "${cargo_target}/cxxbridge")
-target_link_libraries(drink-plasma PUBLIC drink-audio Qt6::Widgets Qt6::DBus KF6::StatusNotifierItem
+target_link_libraries(drink-plasma PUBLIC drink-audio drink-settings Qt6::Widgets Qt6::DBus KF6::StatusNotifierItem
     PRIVATE LayerShellQt::Interface KF6::Service "${bridge}" ${CMAKE_DL_LIBS})
 
 function(drink_executable target version)
@@ -86,6 +89,9 @@ if(BUILD_TESTING)
     add_executable(capture-test tests/capture.cpp)
     target_link_libraries(capture-test PRIVATE drink-audio)
     add_test(NAME capture-graph COMMAND capture-test)
+    add_executable(settings-test tests/settings.cpp)
+    target_link_libraries(settings-test PRIVATE drink-settings)
+    add_test(NAME preferences COMMAND settings-test)
     if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
         add_executable(appimage-update-test tests/appimage-update.cpp)
         target_link_libraries(appimage-update-test PRIVATE drink-plasma)

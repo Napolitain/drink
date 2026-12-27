@@ -44,6 +44,22 @@ static QList<QWindow *> overlays() {
     return result;
 }
 
+static void checkIntervals() {
+    auto *entry = action("Break every");
+    require(entry != nullptr && entry->menu() != nullptr, "interval submenu");
+    const auto choices = entry->menu()->actions();
+    require(choices.size() == 5 && choices.first()->isChecked(),
+            "five intervals with 30 minutes selected");
+    choices.at(3)->trigger();
+    require(choices.at(3)->isChecked() && !choices.first()->isChecked() &&
+                action("Next break in 75 min") != nullptr &&
+                drink::Settings(false).intervalMinutes() == 75,
+            "selecting an interval persists and resets the countdown");
+    choices.first()->trigger();
+    require(action("Next break in 30 min") != nullptr,
+            "restore default interval");
+}
+
 static void until(auto predicate, const char *reason) {
     require(QTest::qWaitFor(predicate, 5000), reason);
 }
@@ -109,7 +125,7 @@ static int exercise() {
     QElapsedTimer elapsed;
     elapsed.start();
     std::uint64_t offset = 0;
-    kde::Drink drink(nullptr, [&] {
+    kde::Drink drink(false, nullptr, [&] {
         return static_cast<std::uint64_t>(elapsed.elapsed()) + offset;
     });
     const auto *original = bus.objectRegisteredAt("/Foreground");
@@ -145,6 +161,7 @@ static int exercise() {
             "lock suppressed timed and manual breaks");
     saver.unlock();
     until([] { return action("Next break in 30 min"); }, "unlock starts fresh");
+    checkIntervals();
 
     // Steam the launcher should allow an ordinary timed break.
     QProcess editor;

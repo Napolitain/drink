@@ -15,9 +15,9 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, GetSystemMetrics, HICON, HMENU, ICONINFO,
-    MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, SM_CXSMICON, SM_MENUDROPALIGNMENT,
-    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_NULL,
+    MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, PostMessageW, SM_CXSMICON,
+    SM_MENUDROPALIGNMENT, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_NULL,
 };
 use windows::core::{HSTRING, Owned, PCWSTR};
 
@@ -172,7 +172,7 @@ fn build_menu(entries: &[Entry]) -> Option<Owned<HMENU>> {
     unsafe {
         let menu = Owned::new(CreatePopupMenu().ok()?);
         for entry in entries {
-            let _ = match entry {
+            match entry {
                 Entry::Label(text) => AppendMenuW(
                     *menu,
                     MF_STRING | MF_GRAYED,
@@ -183,21 +183,38 @@ fn build_menu(entries: &[Entry]) -> Option<Owned<HMENU>> {
                     command,
                     text,
                     enabled,
+                    checked,
                 } => {
-                    let flags = if *enabled {
-                        MF_STRING
-                    } else {
-                        MF_STRING | MF_GRAYED
-                    };
+                    let mut flags = MF_STRING;
+                    if !enabled {
+                        flags |= MF_GRAYED;
+                    }
+                    if *checked {
+                        flags |= MF_CHECKED;
+                    }
                     AppendMenuW(
                         *menu,
                         flags,
-                        *command as usize,
+                        command.id() as usize,
                         &HSTRING::from(text.as_str()),
                     )
                 }
+                Entry::Submenu { text, items } => {
+                    let submenu = build_menu(items)?;
+                    AppendMenuW(
+                        *menu,
+                        MF_POPUP | MF_STRING,
+                        submenu.0 as usize,
+                        &HSTRING::from(text.as_str()),
+                    )
+                    .ok()?;
+                    // The parent now owns the submenu and destroys it recursively.
+                    std::mem::forget(submenu);
+                    continue;
+                }
                 Entry::Separator => AppendMenuW(*menu, MF_SEPARATOR, 0, PCWSTR::null()),
-            };
+            }
+            .ok()?;
         }
         Some(menu)
     }
@@ -231,7 +248,8 @@ mod tests {
     use crate::controller::Status;
     use crate::menu::{Updates, entries};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetIconInfo, GetMenuItemCount, GetMenuStringW, MF_BYPOSITION,
+        GetIconInfo, GetMenuItemCount, GetMenuItemID, GetMenuState, GetMenuStringW, GetSubMenu,
+        MF_BYPOSITION,
     };
 
     #[test]
@@ -264,6 +282,7 @@ mod tests {
             text: "Next break in 30 min".into(),
             microphone_unavailable: true,
             paused: false,
+            interval_minutes: 75,
         };
         let list = entries("Drink", &status, Some(Updates::Checking));
         let menu = build_menu(&list).unwrap_or_else(|| unreachable!());
@@ -281,11 +300,22 @@ mod tests {
             String::from_utf16_lossy(&buffer[..usize::try_from(len).unwrap_or(0)])
         };
         // SAFETY: counts items of a live menu.
-        assert_eq!(unsafe { GetMenuItemCount(Some(*menu)) }, 8);
+        assert_eq!(unsafe { GetMenuItemCount(Some(*menu)) }, 9);
         assert_eq!(text(0), "Next break in 30 min");
         assert_eq!(text(1), "Microphone status unavailable");
         assert_eq!(text(3), "Take break now");
-        assert_eq!(text(6), "Checking for Updates…");
-        assert_eq!(text(7), "Quit Drink");
+        assert_eq!(text(5), "Break every");
+        assert_eq!(text(7), "Checking for Updates…");
+        assert_eq!(text(8), "Quit Drink");
+        // SAFETY: the popup and its child are alive while we inspect them.
+        unsafe {
+            let submenu = GetSubMenu(*menu, 5);
+            assert_eq!(GetMenuItemCount(Some(submenu)), 5);
+            for (index, minutes) in (0..5).zip(drink_core::INTERVAL_MINUTES) {
+                assert_eq!(GetMenuItemID(submenu, index), minutes);
+                let state = GetMenuState(submenu, index.cast_unsigned(), MF_BYPOSITION);
+                assert_eq!(state & MF_CHECKED.0 != 0, minutes == 75);
+            }
+        }
     }
 }

@@ -1,30 +1,46 @@
 //! Notification-area menu contents and the updater's menu state.
 
 use crate::controller::Status;
+use drink_core::INTERVAL_MINUTES;
 
 /// Actions the menu can send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u32)]
 pub enum Command {
     /// Show a break now.
-    TakeBreak = 1,
+    TakeBreak,
     /// Pause for an hour or resume.
-    TogglePause = 2,
+    TogglePause,
     /// Quit Drink.
-    Quit = 3,
+    Quit,
     /// Check for, or finish installing, a release update.
-    Updates = 4,
+    Updates,
+    /// Select a supported reminder interval in minutes.
+    Interval(u32),
 }
 
 impl Command {
+    /// Identifier used by the Win32 menu and queued events.
+    #[must_use]
+    pub fn id(self) -> u32 {
+        match self {
+            Self::TakeBreak => 1,
+            Self::TogglePause => 2,
+            Self::Quit => 3,
+            Self::Updates => 4,
+            Self::Interval(minutes) if INTERVAL_MINUTES.contains(&minutes) => minutes,
+            Self::Interval(_) => 0,
+        }
+    }
+
     /// The command for a menu identifier, if any.
     #[must_use]
-    pub const fn from_id(id: u32) -> Option<Self> {
+    pub fn from_id(id: u32) -> Option<Self> {
         match id {
             1 => Some(Self::TakeBreak),
             2 => Some(Self::TogglePause),
             3 => Some(Self::Quit),
             4 => Some(Self::Updates),
+            minutes if INTERVAL_MINUTES.contains(&minutes) => Some(Self::Interval(minutes)),
             _ => None,
         }
     }
@@ -43,9 +59,38 @@ pub enum Entry {
         text: String,
         /// Whether the item can be chosen.
         enabled: bool,
+        /// Whether to draw a checkmark.
+        checked: bool,
+    },
+    /// Nested choices, all delivered through the same command IDs.
+    Submenu {
+        /// Submenu title.
+        text: String,
+        /// Items in menu order.
+        items: Vec<Self>,
     },
     /// A divider.
     Separator,
+}
+
+fn intervals(selected: u32) -> Entry {
+    let items = INTERVAL_MINUTES
+        .into_iter()
+        .map(|minutes| Entry::Action {
+            command: Command::Interval(minutes),
+            text: match minutes {
+                ..60 => format!("{minutes} minutes"),
+                60 => "1 hour".into(),
+                _ => format!("1 hour {} minutes", minutes - 60),
+            },
+            enabled: true,
+            checked: minutes == selected,
+        })
+        .collect();
+    Entry::Submenu {
+        text: "Break every".into(),
+        items,
+    }
 }
 
 /// Build the menu for `status`. Release builds pass their updater state.
@@ -55,6 +100,7 @@ pub fn entries(name: &str, status: &Status, updates: Option<Updates>) -> Vec<Ent
         command,
         text: text.into(),
         enabled: true,
+        checked: false,
     };
     let mut menu = vec![Entry::Label(status.text.clone())];
     if status.microphone_unavailable {
@@ -70,12 +116,14 @@ pub fn entries(name: &str, status: &Status, updates: Option<Updates>) -> Vec<Ent
             "Pause for 1 hour"
         },
     ));
+    menu.push(intervals(status.interval_minutes));
     menu.push(Entry::Separator);
     if let Some(updates) = updates {
         menu.push(Entry::Action {
             command: Command::Updates,
             text: updates.label().into(),
             enabled: updates != Updates::Checking,
+            checked: false,
         });
     }
     menu.push(action(Command::Quit, &format!("Quit {name}")));
@@ -194,6 +242,7 @@ mod tests {
             text: text.into(),
             microphone_unavailable,
             paused,
+            interval_minutes: 30,
         }
     }
 
@@ -201,6 +250,7 @@ mod tests {
         menu.iter()
             .map(|entry| match entry {
                 Entry::Label(text) => format!("({text})"),
+                Entry::Submenu { text, .. } => format!("{text} >"),
                 Entry::Action { text, enabled, .. } => {
                     if *enabled {
                         text.clone()
@@ -227,6 +277,7 @@ mod tests {
                 "-",
                 "Take break now",
                 "Pause for 1 hour",
+                "Break every >",
                 "-",
                 "Quit Drink Dev"
             ]
@@ -248,6 +299,7 @@ mod tests {
                 "-",
                 "Take break now",
                 "Resume",
+                "Break every >",
                 "-",
                 "[Checking for Updates…]",
                 "Quit Drink"
@@ -261,10 +313,47 @@ mod tests {
             })
             .collect();
         for command in &commands {
-            assert_eq!(Command::from_id(*command as u32), Some(*command));
+            assert_eq!(Command::from_id(command.id()), Some(*command));
         }
         assert_eq!(commands.len(), 4);
         assert_eq!(Command::from_id(0), None);
+    }
+
+    #[test]
+    fn interval_menu_checks_only_the_selected_preset_and_round_trips_commands() {
+        for selected in INTERVAL_MINUTES {
+            let mut state = status("Paused", false, true);
+            state.interval_minutes = selected;
+            let menu = entries("Drink", &state, None);
+            let Entry::Submenu { items, .. } = &menu[4] else {
+                panic!("missing Break every submenu");
+            };
+            assert_eq!(
+                texts(items),
+                [
+                    "30 minutes",
+                    "45 minutes",
+                    "1 hour",
+                    "1 hour 15 minutes",
+                    "1 hour 30 minutes"
+                ]
+            );
+            for (item, minutes) in items.iter().zip(INTERVAL_MINUTES) {
+                let Entry::Action {
+                    command, checked, ..
+                } = item
+                else {
+                    panic!("expected an interval command");
+                };
+                assert_eq!(
+                    Command::from_id(command.id()),
+                    Some(Command::Interval(minutes))
+                );
+                assert_eq!(*checked, minutes == selected);
+            }
+        }
+        assert_eq!(Command::from_id(31), None);
+        assert_eq!(Command::from_id(Command::Interval(3).id()), None);
     }
 
     #[test]

@@ -43,8 +43,22 @@ static void after(NSTimeInterval seconds, dispatch_block_t block) {
     return [super clockMilliseconds] + self.clockOffset;
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
-    _started = self.clockMilliseconds;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setInteger:75 forKey:@"IntervalMinutes"];
     [super applicationDidFinishLaunching:note];
+    NSMenu *intervals = [self.item.menu itemWithTitle:@"Break every"].submenu;
+    require(intervals.numberOfItems == 5 &&
+                [intervals itemWithTitle:@"1 hour 15 minutes"].state ==
+                    NSControlStateValueOn,
+            @"saved interval is the selected preset");
+    [intervals performActionForItemAtIndex:0];
+    _started = self.clockMilliseconds;
+    require([defaults integerForKey:@"IntervalMinutes"] == 30 &&
+                [intervals itemWithTag:30].state == NSControlStateValueOn &&
+                [intervals itemWithTag:75].state == NSControlStateValueOff,
+            @"changing the interval persists exactly one selection");
+    [defaults removeObjectForKey:@"IntervalMinutes"];
+    puts("PASS: saved interval and Break every menu");
     NSScreen *screen = NSScreen.screens.firstObject;
     require(screen != nil, @"smoke test needs a connected display");
     __block int dismissed = 0;

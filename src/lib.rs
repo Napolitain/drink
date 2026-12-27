@@ -1,7 +1,10 @@
 //! Monotonic water-break scheduling shared by the desktop adapters.
 
-/// Default time between completed breaks, in milliseconds.
-pub const INTERVAL: u64 = 30 * 60 * 1000;
+/// Supported reminder intervals, in menu order with the default first.
+pub const INTERVAL_MINUTES: [u32; 5] = [30, 45, 60, 75, 90];
+const MINUTE: u64 = 60_000;
+/// Default time from the end of one break to the next, in milliseconds.
+pub const INTERVAL: u64 = INTERVAL_MINUTES[0] as u64 * MINUTE;
 /// Duration of a visible break, in milliseconds.
 pub const BREAK: u64 = 30_000;
 /// Continuous quiet time required after a deferral, in milliseconds.
@@ -25,6 +28,7 @@ enum State {
 #[derive(Debug)]
 pub struct Scheduler {
     state: State,
+    interval_minutes: u32,
 }
 
 impl Scheduler {
@@ -33,7 +37,32 @@ impl Scheduler {
     pub const fn new(now: u64) -> Self {
         Self {
             state: State::Counting(now.saturating_add(INTERVAL)),
+            interval_minutes: INTERVAL_MINUTES[0],
         }
+    }
+
+    /// Currently selected reminder interval, in minutes.
+    #[must_use]
+    pub const fn interval_minutes(&self) -> u32 {
+        self.interval_minutes
+    }
+
+    /// Start a fresh countdown when a different preset is selected. Keep
+    /// pauses, absences and breaks already due or on screen intact. Invalid
+    /// persisted values leave the current interval (initially 30 minutes) alone.
+    pub fn set_interval(&mut self, now: u64, minutes: u32) {
+        if minutes == self.interval_minutes || !INTERVAL_MINUTES.contains(&minutes) {
+            return;
+        }
+        self.interval_minutes = minutes;
+        // A menu can stay open past the deadline and delay the timer callback.
+        if matches!(self.state, State::Counting(end) if now < end) {
+            self.restart(now);
+        }
+    }
+
+    const fn countdown(&self, now: u64) -> State {
+        State::Counting(now.saturating_add(self.interval_minutes as u64 * MINUTE))
     }
 
     /// Apply session presence and the union of all currently active blockers.
@@ -47,9 +76,9 @@ impl Scheduler {
                 }
             }
             _ if !present => State::Away,
-            State::Away | State::PausedAway(_) => Self::new(now).state,
+            State::Away | State::PausedAway(_) => self.countdown(now),
             State::Visible(_) if blocked => State::Waiting,
-            State::Visible(end) if now >= end => Self::new(now).state,
+            State::Visible(end) if now >= end => self.countdown(now),
             State::Counting(end) | State::Grace(end) if now >= end => Self::due(now, blocked),
             State::Grace(_) if blocked => State::Waiting,
             State::Waiting if !blocked => State::Grace(now.saturating_add(GRACE)),
@@ -82,7 +111,7 @@ impl Scheduler {
 
     /// Start a new interval after explicit dismissal or manual resume.
     pub const fn restart(&mut self, now: u64) {
-        *self = Self::new(now);
+        self.state = self.countdown(now);
     }
 
     /// Absolute time for the next update, or zero while waiting for an event.

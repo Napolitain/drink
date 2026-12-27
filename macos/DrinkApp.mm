@@ -5,6 +5,16 @@
 #include "drink-macos-bridge/src/lib.rs.h"
 #include <optional>
 
+static NSString *const IntervalKey = @"IntervalMinutes";
+
+static NSString *intervalTitle(uint32_t minutes) {
+    if (minutes < 60)
+        return [NSString stringWithFormat:@"%u minutes", minutes];
+    if (minutes == 60)
+        return @"1 hour";
+    return [NSString stringWithFormat:@"1 hour %u minutes", minutes - 60];
+}
+
 static BOOL isGame(NSRunningApplication *app) {
     if (!app.bundleIdentifier)
         return NO;
@@ -22,7 +32,6 @@ static BOOL isGame(NSRunningApplication *app) {
 
 @implementation DrinkApp {
     std::optional<rust::Box<drink::Scheduler>> _scheduler;
-    NSStatusItem *_item;
     ReleaseUpdater *_updater;
     NSMenuItem *_status;
     NSMenuItem *_pause;
@@ -35,6 +44,36 @@ static BOOL isGame(NSRunningApplication *app) {
 }
 - (uint64_t)clockMilliseconds {
     return (uint64_t)(NSProcessInfo.processInfo.systemUptime * 1000);
+}
+
+- (NSMenu *)intervalMenu {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Break every"];
+    id saved = [NSUserDefaults.standardUserDefaults objectForKey:IntervalKey];
+    for (uint32_t minutes : drink::interval_options()) {
+        if ([saved isEqual:@(minutes)])
+            (*_scheduler)->set_interval(self.clockMilliseconds, minutes);
+        NSMenuItem *choice = [menu addItemWithTitle:intervalTitle(minutes)
+                                             action:@selector(selectInterval:)
+                                      keyEquivalent:@""];
+        choice.target = self;
+        choice.tag = minutes;
+    }
+    [menu itemWithTag:(*_scheduler)->interval_minutes()].state =
+        NSControlStateValueOn;
+    return menu;
+}
+
+- (void)selectInterval:(NSMenuItem *)choice {
+    auto &scheduler = **_scheduler;
+    if (choice.tag == scheduler.interval_minutes())
+        return;
+    scheduler.set_interval(self.clockMilliseconds, (uint32_t)choice.tag);
+    [NSUserDefaults.standardUserDefaults setInteger:scheduler.interval_minutes()
+                                             forKey:IntervalKey];
+    for (NSMenuItem *item in choice.menu.itemArray)
+        item.state =
+            item == choice ? NSControlStateValueOn : NSControlStateValueOff;
+    [self update];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
@@ -71,6 +110,8 @@ static BOOL isGame(NSRunningApplication *app) {
                              action:@selector(togglePause:)
                       keyEquivalent:@""];
     _pause.target = self;
+    [menu addItemWithTitle:@"Break every" action:nil keyEquivalent:@""]
+        .submenu = self.intervalMenu;
     [menu addItem:NSMenuItem.separatorItem];
     if ([NSBundle.mainBundle.bundleIdentifier
             isEqualToString:@"io.github.napolitain.drink"])

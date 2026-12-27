@@ -118,7 +118,7 @@ impl Event {
             Self::Audio => (8, 0),
             Self::Foreground => (9, 0),
             Self::Updated(outcome) => (10, (outcome as usize).cast_signed()),
-            Self::Command(command) => (11, command as isize),
+            Self::Command(command) => (11, isize::try_from(command.id()).unwrap_or_default()),
             Self::Quit => (12, 0),
             Self::Input(device) => (13, isize::from(device == Device::Mouse)),
         }
@@ -247,6 +247,7 @@ pub struct App {
     listener: Option<Listener>,
     observing: bool,
     updates: Option<Updates>,
+    save_failed: bool,
     restarting: bool,
     clock_offset: u64,
     tray: Option<Tray>,
@@ -304,7 +305,11 @@ impl App {
     /// The menu as it would open now.
     #[must_use]
     pub fn menu(&self) -> Vec<Entry> {
-        menu::entries(self.flavor.name, &self.status(), self.updates)
+        let mut entries = menu::entries(self.flavor.name, &self.status(), self.updates);
+        if self.save_failed {
+            entries.insert(1, Entry::Label("Could not save setting".into()));
+        }
+        entries
     }
 
     /// Sample activity and advance the scheduler.
@@ -452,6 +457,18 @@ impl App {
         }
     }
 
+    fn select_interval(&mut self, minutes: u32) {
+        if minutes == self.controller.interval_minutes() {
+            return;
+        }
+        self.save_failed =
+            !settings::set_dword(&self.flavor.registry_key(), settings::INTERVAL, minutes);
+        if !self.save_failed {
+            self.controller.set_interval(self.now(), minutes);
+            self.update();
+        }
+    }
+
     fn check_for_updates(&self) {
         let window = self.window;
         let version = self.flavor.release.unwrap_or_default();
@@ -511,6 +528,7 @@ impl App {
             }
             Event::Command(Command::TakeBreak) => self.take_break(),
             Event::Command(Command::TogglePause) => self.toggle_pause(),
+            Event::Command(Command::Interval(minutes)) => self.select_interval(minutes),
             Event::Command(Command::Updates) => self.request_updates(true),
             Event::Command(Command::Quit) | Event::Quit => return After::Quit,
             Event::Input(device) => self.record(device),
@@ -625,10 +643,15 @@ pub fn start(flavor: Flavor, options: Options) -> windows::core::Result<Handle> 
     WINDOW.with(|cell| cell.set(Some(window)));
     let mut seen = Observations::default();
     session::read_initial(&mut seen);
+    let now = clock_ms();
+    let mut controller = Controller::new(now);
+    if let Some(minutes) = settings::dword(&flavor.registry_key(), settings::INTERVAL) {
+        controller.set_interval(now, minutes);
+    }
     let app = App {
         flavor,
         window,
-        controller: Controller::new(clock_ms()),
+        controller,
         seen,
         overlay: Overlay::new(hwnd, options.present),
         microphone: Microphone::new(window, WM_AUDIO),
@@ -637,6 +660,7 @@ pub fn start(flavor: Flavor, options: Options) -> windows::core::Result<Handle> 
         listener: options.listen.then(|| Listener::new(hwnd)),
         observing: false,
         updates: flavor.release.map(|_| Updates::default()),
+        save_failed: false,
         restarting: false,
         clock_offset: 0,
         tray: options.tray.then(|| Tray::add(hwnd, WM_TRAY, flavor.name)),
@@ -852,7 +876,8 @@ mod tests {
         assert!(menu.contains(&Entry::Action {
             command: Command::Quit,
             text: "Quit DrinkTest".into(),
-            enabled: true
+            enabled: true,
+            checked: false
         }));
         assert!(!menu.iter().any(|entry| matches!(
             entry,
@@ -862,6 +887,28 @@ mod tests {
             }
         )));
         assert!(handle.pump(Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn a_menu_selection_is_restored_on_the_next_launch() {
+        let flavor = Flavor {
+            identifier: "io.github.napolitain.drink.test.interval",
+            ..TEST
+        };
+        let run = || start(flavor, Options::HIDDEN).unwrap_or_else(|error| panic!("{error}"));
+        let handle = run();
+        handle.post_command(Command::Interval(75));
+        assert!(handle.pump(Duration::from_millis(100)));
+        assert_eq!(handle.with(|app| app.status().interval_minutes), Some(75));
+        drop(handle);
+        let handle = run();
+        assert_eq!(handle.with(|app| app.status().interval_minutes), Some(75));
+        drop(handle);
+        let key = format!("HKCU\\{}", flavor.registry_key());
+        let result = std::process::Command::new("reg.exe")
+            .args(["delete", &key, "/f"])
+            .output();
+        assert!(result.is_ok_and(|output| output.status.success()));
     }
 
     #[test]
@@ -1101,6 +1148,7 @@ mod tests {
             Event::Foreground,
             Event::Updated(Outcome::Installed),
             Event::Command(Command::Quit),
+            Event::Command(Command::Interval(75)),
             Event::Quit,
             Event::Input(Device::Keyboard),
             Event::Input(Device::Mouse),
