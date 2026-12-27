@@ -3,7 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+domain="io.github.napolitain.drink.update-test-$(/usr/bin/uuidgen)"
+cleanup() {
+    /usr/bin/defaults delete "$domain" >/dev/null 2>&1 || true
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
 mkdir -p "$tmp/bin" "$tmp/assets" "$tmp/new"
 app="$tmp/Drink.app"
 exe="$app/Contents/MacOS/Drink"
@@ -27,6 +32,7 @@ set -eu
 url="${!#}"
 case "$url" in
     https://github.com/Napolitain/drink/releases/latest)
+        if [[ -n ${DRINK_TEST_CHECKS:-} ]]; then echo check >> "$DRINK_TEST_CHECKS"; fi
         printf 'https://github.com/Napolitain/drink/releases/tag/%s' "$DRINK_TEST_TAG";;
     "https://github.com/Napolitain/drink/releases/download/$DRINK_TEST_TAG/"*)
         cp "$DRINK_TEST_ASSETS/${url##*/}" .;;
@@ -52,3 +58,16 @@ rm "$asset"
 "$exe" --check-for-updates
 DRINK_TEST_TAG=v2025.01.01 "$exe" --check-for-updates
 echo "Update, signature rejection, version mismatch, equal version and downgrade checks passed."
+
+# Exercise the real menu and worker with a private defaults domain. The only
+# requests should be manual, on re-enabling, and on a fresh install.
+export DRINK_TEST_CHECKS="$tmp/checks"
+/usr/bin/plutil -replace CFBundleIdentifier -string "$domain" "$app/Contents/Info.plist"
+/usr/bin/plutil -replace DrinkReleaseBuild -bool YES "$app/Contents/Info.plist"
+/usr/bin/clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -I macos \
+    macos/ReleaseUpdater.mm macos/tests/automatic.mm -framework AppKit -o "$exe"
+/usr/bin/codesign --force --sign - "$app"
+/usr/bin/defaults write "$domain" AutomaticUpdates -bool false
+"$exe"
+[[ $(wc -l < "$DRINK_TEST_CHECKS") -eq 3 ]]
+echo "Automatic update opt-out, manual check and re-enabling passed."

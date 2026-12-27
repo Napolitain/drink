@@ -73,25 +73,41 @@ void Drink::setupMenu(AppImageUpdate *updates) {
     addIntervals(menu);
     menu.addSeparator();
     if (updates != nullptr && updates->enabled()) {
-        auto *action = menu.addAction(updates->menuText(), updates, [updates] {
-            if (updates->ready()) {
-                updates->restartIfReady();
-            } else {
-                updates->check();
-            }
-        });
-        auto refresh = [updates, action] {
-            action->setText(updates->menuText());
-            action->setEnabled(!updates->checking());
-        };
-        connect(updates, &AppImageUpdate::changed, action, refresh);
-        connect(this, &Drink::breakFinished, updates,
-                &AppImageUpdate::restartIfReady);
-        refresh();
+        addUpdates(menu, *updates);
     }
     menu.addAction("Quit " + QCoreApplication::applicationName(), qApp,
                    &QCoreApplication::quit);
     connect(&menu, &QMenu::aboutToShow, this, &Drink::refreshMenu);
+}
+
+void Drink::addUpdates(QMenu &menu, AppImageUpdate &updates) {
+    auto *toggle = menu.addAction("Automatic updates");
+    toggle->setCheckable(true);
+    toggle->setChecked(updates.automatic());
+    connect(toggle, &QAction::triggered, this,
+            [this, toggle, &updates](bool enabled) {
+                const bool saved = settings.saveAutomaticUpdates(enabled);
+                saveError->setVisible(!saved);
+                if (saved) {
+                    updates.setAutomatic(enabled);
+                }
+                toggle->setChecked(updates.automatic());
+            });
+    auto *action = menu.addAction(updates.menuText(), &updates, [&updates] {
+        if (updates.ready()) {
+            updates.restartIfReady();
+        } else {
+            updates.check();
+        }
+    });
+    auto refresh = [&updates, action] {
+        action->setText(updates.menuText());
+        action->setEnabled(!updates.checking());
+    };
+    connect(&updates, &AppImageUpdate::changed, action, refresh);
+    connect(this, &Drink::breakFinished, &updates,
+            &AppImageUpdate::restartAfterBreak);
+    refresh();
 }
 
 static QString intervalTitle(std::uint32_t minutes) {

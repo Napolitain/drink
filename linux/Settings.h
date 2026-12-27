@@ -13,6 +13,8 @@ public:
     explicit Settings(bool development);
     [[nodiscard]] std::uint32_t intervalMinutes() const;
     [[nodiscard]] bool saveInterval(std::uint32_t minutes) const;
+    [[nodiscard]] bool automaticUpdates() const;
+    [[nodiscard]] bool saveAutomaticUpdates(bool enabled) const;
     [[nodiscard]] std::vector<std::string> protectedGames() const;
 
 private:

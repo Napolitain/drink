@@ -14,6 +14,8 @@ pub enum Command {
     Quit,
     /// Check for, or finish installing, a release update.
     Updates,
+    /// Toggle launch and daily update checks.
+    ToggleAutomatic,
     /// Select a supported reminder interval in minutes.
     Interval(u32),
 }
@@ -27,6 +29,7 @@ impl Command {
             Self::TogglePause => 2,
             Self::Quit => 3,
             Self::Updates => 4,
+            Self::ToggleAutomatic => 5,
             Self::Interval(minutes) if INTERVAL_MINUTES.contains(&minutes) => minutes,
             Self::Interval(_) => 0,
         }
@@ -40,6 +43,7 @@ impl Command {
             2 => Some(Self::TogglePause),
             3 => Some(Self::Quit),
             4 => Some(Self::Updates),
+            5 => Some(Self::ToggleAutomatic),
             minutes if INTERVAL_MINUTES.contains(&minutes) => Some(Self::Interval(minutes)),
             _ => None,
         }
@@ -120,9 +124,15 @@ pub fn entries(name: &str, status: &Status, updates: Option<Updates>) -> Vec<Ent
     menu.push(Entry::Separator);
     if let Some(updates) = updates {
         menu.push(Entry::Action {
+            command: Command::ToggleAutomatic,
+            text: "Automatic updates".into(),
+            enabled: true,
+            checked: updates.automatic,
+        });
+        menu.push(Entry::Action {
             command: Command::Updates,
             text: updates.label().into(),
-            enabled: updates != Updates::Checking,
+            enabled: updates.state != State::Checking,
             checked: false,
         });
     }
@@ -169,10 +179,16 @@ impl Outcome {
 }
 
 /// The updater's menu state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Updates {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Updates {
+    /// Whether launch and daily checks and after-break restarts are enabled.
+    pub automatic: bool,
+    state: State,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
     /// No check has finished yet.
-    #[default]
     Idle,
     /// A check is running.
     Checking,
@@ -192,23 +208,38 @@ pub enum Request {
 }
 
 impl Updates {
+    /// Initialize from the user's saved update preference.
+    #[must_use]
+    pub const fn new(automatic: bool) -> Self {
+        Self {
+            automatic,
+            state: State::Idle,
+        }
+    }
+
     /// Menu text.
     #[must_use]
     pub const fn label(self) -> &'static str {
-        match self {
-            Self::Idle => "Check for Updates…",
-            Self::Checking => "Checking for Updates…",
-            Self::Done(Outcome::Installed) => "Restart to Finish Update",
-            Self::Done(Outcome::Current) => "Up to Date · Check Again",
-            Self::Done(Outcome::Busy) => "Update in Progress · Check Again",
-            Self::Done(Outcome::Failed) => "Update Unavailable · Retry",
+        match self.state {
+            State::Idle => "Check for Updates…",
+            State::Checking => "Checking for Updates…",
+            State::Done(Outcome::Installed) => "Restart to Finish Update",
+            State::Done(Outcome::Current) => "Up to Date · Check Again",
+            State::Done(Outcome::Busy) => "Update in Progress · Check Again",
+            State::Done(Outcome::Failed) => "Update Unavailable · Retry",
         }
     }
 
     /// Whether an installed update waits for a restart.
     #[must_use]
     pub const fn installed(self) -> bool {
-        matches!(self, Self::Done(Outcome::Installed))
+        matches!(self.state, State::Done(Outcome::Installed))
+    }
+
+    /// Whether a completed break should launch an installed update.
+    #[must_use]
+    pub const fn restart_after_break(self) -> bool {
+        self.automatic && self.installed()
     }
 
     /// Handle a check request. Manual requests restart into an installed update.
@@ -220,16 +251,16 @@ impl Updates {
                 Request::Ignore
             };
         }
-        if matches!(self, Self::Checking) {
+        if matches!(self.state, State::Checking) || (!manual && !self.automatic) {
             return Request::Ignore;
         }
-        *self = Self::Checking;
+        self.state = State::Checking;
         Request::Check
     }
 
     /// Record a finished check.
     pub const fn finish(&mut self, outcome: Outcome) {
-        *self = Self::Done(outcome);
+        self.state = State::Done(outcome);
     }
 }
 
@@ -286,11 +317,9 @@ mod tests {
 
     #[test]
     fn release_menu_adds_updates_and_microphone_state() {
-        let menu = entries(
-            "Drink",
-            &status("Paused", true, true),
-            Some(Updates::Checking),
-        );
+        let mut updates = Updates::new(true);
+        assert_eq!(updates.request(false), Request::Check);
+        let menu = entries("Drink", &status("Paused", true, true), Some(updates));
         assert_eq!(
             texts(&menu),
             [
@@ -301,6 +330,7 @@ mod tests {
                 "Resume",
                 "Break every >",
                 "-",
+                "Automatic updates",
                 "[Checking for Updates…]",
                 "Quit Drink"
             ]
@@ -315,7 +345,7 @@ mod tests {
         for command in &commands {
             assert_eq!(Command::from_id(command.id()), Some(*command));
         }
-        assert_eq!(commands.len(), 4);
+        assert_eq!(commands.len(), 5);
         assert_eq!(Command::from_id(0), None);
     }
 
@@ -358,7 +388,7 @@ mod tests {
 
     #[test]
     fn updater_labels_and_requests_follow_each_outcome() {
-        let mut updates = Updates::default();
+        let mut updates = Updates::new(true);
         assert_eq!(updates.label(), "Check for Updates…");
         assert_eq!(updates.request(false), Request::Check);
         assert_eq!(updates.request(true), Request::Ignore);
@@ -387,7 +417,8 @@ mod tests {
             ("Another update is in progress.", false)
         );
         assert_eq!(Outcome::Failed.report(), ("Update failed.", false));
-        let mut updates = Updates::Checking;
+        let mut updates = Updates::new(true);
+        assert_eq!(updates.request(false), Request::Check);
         updates.finish(Outcome::Installed);
         assert_eq!(
             Outcome::from_code(Outcome::Installed as usize),
@@ -396,6 +427,29 @@ mod tests {
         assert_eq!(Outcome::from_code(99), Outcome::Failed);
         assert_eq!(updates.label(), "Restart to Finish Update");
         assert!(updates.installed());
+        assert!(updates.restart_after_break());
+        assert_eq!(updates.request(false), Request::Ignore);
+        assert_eq!(updates.request(true), Request::Restart);
+    }
+
+    #[test]
+    fn opting_out_keeps_manual_checks_and_restarts_available() {
+        let mut updates = Updates::new(false);
+        assert_eq!(updates.request(false), Request::Ignore);
+        let menu = entries("Drink", &status("Idle", false, false), Some(updates));
+        assert!(menu.contains(&Entry::Action {
+            command: Command::ToggleAutomatic,
+            text: "Automatic updates".into(),
+            enabled: true,
+            checked: false,
+        }));
+        assert_eq!(updates.request(true), Request::Check);
+        updates.finish(Outcome::Current);
+        updates.automatic = true;
+        assert_eq!(updates.request(false), Request::Check);
+        updates.automatic = false;
+        updates.finish(Outcome::Installed);
+        assert!(!updates.restart_after_break());
         assert_eq!(updates.request(false), Request::Ignore);
         assert_eq!(updates.request(true), Request::Restart);
     }

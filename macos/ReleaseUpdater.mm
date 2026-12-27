@@ -53,35 +53,66 @@ UpdateResult InstallLatestRelease(NSURL *bundle) {
     return result;
 }
 
+static NSString *const AutomaticUpdatesKey = @"AutomaticUpdates";
+
 @implementation ReleaseUpdater {
     NSMenuItem *_item;
+    NSMenuItem *_automatic;
     NSTimer *_daily;
     BOOL _checking, _installed;
 }
 
 - (instancetype)initWithMenu:(NSMenu *)menu {
     if ((self = [super init])) {
+        // Only published releases schedule automatic checks.
+        if ([NSBundle.mainBundle.infoDictionary[@"DrinkReleaseBuild"]
+                boolValue]) {
+            _automatic = [menu addItemWithTitle:@"Automatic updates"
+                                         action:@selector(toggleAutomatic:)
+                                  keyEquivalent:@""];
+            _automatic.target = self;
+            [NSUserDefaults.standardUserDefaults
+                registerDefaults:@{AutomaticUpdatesKey : @YES}];
+        }
         _item = [menu addItemWithTitle:@"Check for Updates…"
                                 action:@selector(check:)
                          keyEquivalent:@""];
         _item.target = self;
-        // Source builds can opt into the release channel using the menu.
-        if ([NSBundle.mainBundle.infoDictionary[@"DrinkReleaseBuild"]
-                boolValue]) {
-            __weak ReleaseUpdater *weakSelf = self;
-            _daily = [NSTimer scheduledTimerWithTimeInterval:24 * 60 * 60
-                                                     repeats:YES
-                                                       block:^(NSTimer *) {
-                                                         [weakSelf check:nil];
-                                                       }];
-            _daily.tolerance = 300;
-            [self check:nil];
-        }
+        [self scheduleAutomaticChecks];
     }
     return self;
 }
 
+- (void)toggleAutomatic:(id)sender {
+    [NSUserDefaults.standardUserDefaults
+        setBool:_automatic.state != NSControlStateValueOn
+         forKey:AutomaticUpdatesKey];
+    [self scheduleAutomaticChecks];
+}
+
+- (void)scheduleAutomaticChecks {
+    [_daily invalidate];
+    _daily = nil;
+    if (!_automatic)
+        return;
+    BOOL enabled =
+        [NSUserDefaults.standardUserDefaults boolForKey:AutomaticUpdatesKey];
+    _automatic.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
+    if (!enabled)
+        return;
+    __weak ReleaseUpdater *weakSelf = self;
+    _daily = [NSTimer scheduledTimerWithTimeInterval:24 * 60 * 60
+                                             repeats:YES
+                                               block:^(NSTimer *) {
+                                                 [weakSelf check:nil];
+                                               }];
+    _daily.tolerance = 300;
+    [self check:nil];
+}
+
 - (void)check:(id)sender {
+    if (!sender && !_daily)
+        return;
     if (_installed) {
         if (sender)
             [self restartIfUpdated];
@@ -119,6 +150,11 @@ UpdateResult InstallLatestRelease(NSURL *bundle) {
                                   : nil;
       });
     });
+}
+
+- (void)breakFinished {
+    if (_daily)
+        [self restartIfUpdated];
 }
 
 - (void)restartIfUpdated {

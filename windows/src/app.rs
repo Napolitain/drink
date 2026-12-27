@@ -355,7 +355,7 @@ impl App {
         } else if !self.overlay.show() {
             wake = Some(wake.map_or(FOCUS_RETRY, |ms| ms.min(FOCUS_RETRY)));
         }
-        if plan.break_finished && self.updates.is_some_and(Updates::installed) {
+        if plan.break_finished && self.updates.is_some_and(Updates::restart_after_break) {
             self.restart_into_update();
         }
         self.schedule(wake);
@@ -446,6 +446,39 @@ impl App {
         }
     }
 
+    fn schedule_updates(&mut self) {
+        let Some(updates) = self.updates else {
+            return;
+        };
+        let hwnd = Some(self.window.hwnd());
+        // SAFETY: this thread owns the timer and its live app window.
+        unsafe {
+            if updates.automatic {
+                SetCoalescableTimer(hwnd, TIMER_DAILY, DAY_MS, None, DAY_TOLERANCE_MS);
+            } else {
+                let _ = KillTimer(hwnd, TIMER_DAILY);
+                return;
+            }
+        }
+        self.request_updates(false);
+    }
+
+    fn toggle_automatic(&mut self) {
+        let Some(updates) = &mut self.updates else {
+            return;
+        };
+        let enabled = !updates.automatic;
+        self.save_failed = !settings::set_dword(
+            &self.flavor.registry_key(),
+            settings::AUTOMATIC_UPDATES,
+            u32::from(enabled),
+        );
+        if !self.save_failed {
+            updates.automatic = enabled;
+            self.schedule_updates();
+        }
+    }
+
     fn request_updates(&mut self, manual: bool) {
         let Some(updates) = &mut self.updates else {
             return;
@@ -530,6 +563,7 @@ impl App {
             Event::Command(Command::TogglePause) => self.toggle_pause(),
             Event::Command(Command::Interval(minutes)) => self.select_interval(minutes),
             Event::Command(Command::Updates) => self.request_updates(true),
+            Event::Command(Command::ToggleAutomatic) => self.toggle_automatic(),
             Event::Command(Command::Quit) | Event::Quit => return After::Quit,
             Event::Input(device) => self.record(device),
         }
@@ -659,7 +693,10 @@ pub fn start(flavor: Flavor, options: Options) -> windows::core::Result<Handle> 
         games_read: Instant::now(),
         listener: options.listen.then(|| Listener::new(hwnd)),
         observing: false,
-        updates: flavor.release.map(|_| Updates::default()),
+        updates: flavor.release.map(|_| {
+            let automatic = settings::dword(&flavor.registry_key(), settings::AUTOMATIC_UPDATES);
+            Updates::new(automatic != Some(0))
+        }),
         save_failed: false,
         restarting: false,
         clock_offset: 0,
@@ -677,11 +714,7 @@ pub fn start(flavor: Flavor, options: Options) -> windows::core::Result<Handle> 
             app.seen.game = game;
         }
         app.update();
-        if app.updates.is_some() {
-            app.request_updates(false);
-            // SAFETY: a timer on the app window.
-            unsafe { SetCoalescableTimer(Some(hwnd), TIMER_DAILY, DAY_MS, None, DAY_TOLERANCE_MS) };
-        }
+        app.schedule_updates();
     });
     Ok(handle)
 }
@@ -912,6 +945,41 @@ mod tests {
     }
 
     #[test]
+    fn a_release_opted_out_before_launch_ignores_startup_and_daily_checks() {
+        let flavor = Flavor {
+            identifier: "io.github.napolitain.drink.test.updates",
+            release: Some("9999.12.31"),
+            ..TEST
+        };
+        let key = flavor.registry_key();
+        assert!(settings::set_dword(&key, settings::AUTOMATIC_UPDATES, 0));
+        let handle = start(flavor, Options::HIDDEN).unwrap_or_else(|error| panic!("{error}"));
+        let updates = || handle.with(|app| app.updates).flatten();
+        assert_eq!(updates(), Some(Updates::new(false)));
+        send(handle.window(), WM_TIMER, TIMER_DAILY, 0);
+        assert_eq!(updates(), Some(Updates::new(false)));
+        // Keep a check in flight so toggling the schedule needs no network.
+        handle.with(|app| {
+            let mut active = Updates::new(false);
+            assert_eq!(active.request(true), Request::Check);
+            app.updates = Some(active);
+        });
+        for enabled in [true, false] {
+            handle.post_command(Command::ToggleAutomatic);
+            assert!(handle.pump(Duration::from_millis(100)));
+            assert_eq!(updates().map(|state| state.automatic), Some(enabled));
+            assert_eq!(
+                settings::dword(&key, settings::AUTOMATIC_UPDATES),
+                Some(u32::from(enabled))
+            );
+        }
+        let result = std::process::Command::new("reg.exe")
+            .args(["delete", &format!("HKCU\\{key}"), "/f"])
+            .output();
+        assert!(result.is_ok_and(|output| output.status.success()));
+    }
+
+    #[test]
     fn a_timed_break_covers_every_display_then_finishes() {
         let handle = started(Options::HIDDEN);
         if !idle(&handle) {
@@ -1112,7 +1180,11 @@ mod tests {
         unsafe { on_foreground(HWINEVENTHOOK::default(), 0, HWND::default(), 0, 0, 0, 0) };
         send(main, WM_TIMER, TIMER_DAILY, 0);
         assert!(handle.pump(Duration::from_millis(100)));
-        handle.with(|app| app.updates = Some(Updates::Checking));
+        handle.with(|app| {
+            let mut updates = Updates::new(true);
+            assert_eq!(updates.request(false), Request::Check);
+            app.updates = Some(updates);
+        });
         send(main, WM_UPDATED, Outcome::Current as usize, 0);
         let label = handle.with(|app| app.updates.map(Updates::label)).flatten();
         assert_eq!(label, Some("Up to Date · Check Again"));
@@ -1149,6 +1221,7 @@ mod tests {
             Event::Updated(Outcome::Installed),
             Event::Command(Command::Quit),
             Event::Command(Command::Interval(75)),
+            Event::Command(Command::ToggleAutomatic),
             Event::Quit,
             Event::Input(Device::Keyboard),
             Event::Input(Device::Mouse),

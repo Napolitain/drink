@@ -19,11 +19,13 @@ static int exitDuringDownload() {
 static int testRetryAndRestart(kde::AppImageUpdate &update) {
     bool retried = false;
     int checks = 0;
+    int restarts = 0;
     QObject observer;
     QObject::connect(&update, &kde::AppImageUpdate::restartRequested, &observer,
                      [&](const QString &image) {
+                         ++restarts;
                          QCoreApplication::exit(
-                             retried && checks == 2 &&
+                             retried && checks == 2 && restarts == 1 &&
                                      image == qEnvironmentVariable("APPIMAGE")
                                  ? 0
                                  : 1);
@@ -34,6 +36,9 @@ static int testRetryAndRestart(kde::AppImageUpdate &update) {
             update.check(); // Repeated clicks share a single check.
         } else if (update.ready()) {
             update.check();
+            // Opting out after installation must leave the restart to the user.
+            update.setAutomatic(false);
+            update.restartAfterBreak();
             update.restartIfReady();
         } else if (!retried && update.menuText().contains("Retry")) {
             retried = true;
@@ -45,6 +50,34 @@ static int testRetryAndRestart(kde::AppImageUpdate &update) {
         }
     });
     update.restartIfReady();
+    return QCoreApplication::exec();
+}
+
+static int testOptOut(kde::AppImageUpdate &update) {
+    if (update.automatic()) {
+        return 1;
+    }
+    // Neither startup nor an already queued check may run after opting out.
+    update.setAutomatic(true);
+    update.setAutomatic(false);
+    QCoreApplication::processEvents();
+    if (update.checking() || update.menuText() != "Check for Updates…") {
+        return 1;
+    }
+    int checks = 0;
+    QObject observer;
+    QObject::connect(&update, &kde::AppImageUpdate::changed, &observer, [&] {
+        if (update.checking()) {
+            ++checks;
+        } else if (!update.menuText().startsWith("Up to Date")) {
+            QCoreApplication::exit(1);
+        } else if (checks == 1) {
+            update.setAutomatic(true);
+        } else {
+            QCoreApplication::exit(checks == 2 && update.automatic() ? 0 : 1);
+        }
+    });
+    update.check(); // Manual checks remain available.
     return QCoreApplication::exec();
 }
 
@@ -67,6 +100,9 @@ int main(int argc, char **argv) {
     QTimer::singleShot(20000, &app, [] { QCoreApplication::exit(1); });
     if (arguments[2] == "cancel") {
         return exitDuringDownload();
+    }
+    if (arguments[2] == "opt-out") {
+        return testOptOut(update);
     }
     return testRetryAndRestart(update);
 }

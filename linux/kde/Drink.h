@@ -28,6 +28,7 @@ private:
     static std::uint64_t monotonicMilliseconds();
     void setupMenu(AppImageUpdate *updates);
     void addIntervals(QMenu &menu);
+    void addUpdates(QMenu &menu, AppImageUpdate &updates);
     void finishBreak();
     void connectAudio();
     void refreshMenu();

@@ -1,4 +1,5 @@
 #include "AppImageUpdate.h"
+#include "Settings.h"
 #include <QCoreApplication>
 #include <QDate>
 #include <QDir>
@@ -79,9 +80,26 @@ AppImageUpdate::AppImageUpdate(QObject *parent)
                     setState(State::Failed);
                 }
             });
-    connect(&daily, &QTimer::timeout, this, &AppImageUpdate::check);
-    daily.start(std::chrono::duration_cast<std::chrono::milliseconds>(day));
-    QTimer::singleShot(0, this, &AppImageUpdate::check);
+    connect(&daily, &QTimer::timeout, this, &AppImageUpdate::automaticCheck);
+    setAutomatic(drink::Settings(false).automaticUpdates());
+}
+
+void AppImageUpdate::setAutomatic(bool value) {
+    if (!enabled() || autoEnabled == value) {
+        return;
+    }
+    autoEnabled = value;
+    daily.stop();
+    if (autoEnabled && !ready()) {
+        daily.start(std::chrono::duration_cast<std::chrono::milliseconds>(day));
+        QTimer::singleShot(0, this, &AppImageUpdate::automaticCheck);
+    }
+}
+
+void AppImageUpdate::automaticCheck() {
+    if (autoEnabled) {
+        check();
+    }
 }
 
 AppImageUpdate::~AppImageUpdate() {
@@ -153,6 +171,12 @@ void AppImageUpdate::check() {
     worker.start("bash", {"-c", QString::fromUtf8(helper), "drink-update",
                           image, QCoreApplication::applicationVersion(),
                           initialIdentity, QString::fromUtf8(signers)});
+}
+
+void AppImageUpdate::restartAfterBreak() {
+    if (automatic()) {
+        restartIfReady();
+    }
 }
 
 void AppImageUpdate::restartIfReady() {

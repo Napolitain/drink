@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 helper=$PWD/linux/kde/update-appimage
 tmp=$(mktemp -d)
+export XDG_CONFIG_HOME="$tmp/config"
 running=
 cleanup() {
     if [[ -n $running ]]; then kill "$running" 2>/dev/null || :; wait "$running" 2>/dev/null || :; fi
@@ -185,6 +186,11 @@ RCC
     export QT_PLUGIN_PATH="$appdir/plugins" QT_QPA_PLATFORM_PLUGIN_PATH="$appdir/platforms"
     export ARGV0="$image" OWD="$tmp"
     unset DRINK_ORIGINAL_QT_QPA_PLATFORM_PLUGIN_PATH
+    mkdir -p "$XDG_CONFIG_HOME/drink"
+    printf '[General]\nAutomaticUpdates=false\n' > "$XDG_CONFIG_HOME/drink/drink.conf"
+    DRINK_TEST_LOCATION="$DRINK_TEST_RELEASES/tag/v$old" APPDIR="$appdir" APPIMAGE="$image" "$exe" "$tmp/test.rcc" opt-out
+    mv "$XDG_CONFIG_HOME/drink/drink.conf" "$tmp/opt-out.conf"
+    echo "Passed disabled startup, queued check suppression, manual check and re-enabling."
     DRINK_TEST_BLOCKING="$tmp/in-flight" APPDIR="$appdir" APPIMAGE="$image" "$exe" "$tmp/test.rcc" cancel
     cmp "$tmp/$old" "$image"
     [[ -z $(find "$tmp/Applications" -name '.drink-update.*' -print -quit) ]] || fail 'Private stage left after cancellation'

@@ -33,11 +33,20 @@ static void checkPreferences(const fs::path &root) {
           "legacy game list");
     check(release.saveInterval(75) && dev.saveInterval(45),
           "store independent preferences");
+    check(release.automaticUpdates() && release.saveAutomaticUpdates(false) &&
+              !drink::Settings(false).automaticUpdates() &&
+              dev.automaticUpdates(),
+          "persist the opt-out for the release only");
     check(drink::Settings(false).intervalMinutes() == 75 &&
               drink::Settings(true).intervalMinutes() == 45,
           "reread preferences");
     check(release.protectedGames() == games,
           "interval save preserved old games");
+    check(
+        release.saveInterval(60) && !release.automaticUpdates() &&
+            release.saveAutomaticUpdates(true) &&
+            drink::Settings(false).automaticUpdates(),
+        "an interval edit preserves the opt-out and checks can be re-enabled");
     std::ofstream(file) << "# local\n[General]\nIntervalMinutes = 75x\n"
                            "ProtectedGames = My Game, , other "
                            "\r\n[Other]\nIntervalMinutes=15\n";

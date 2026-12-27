@@ -11,6 +11,7 @@ use windows::core::{HSTRING, Owned, PWSTR};
 /// Value naming games that defer breaks while in the foreground.
 pub const PROTECTED_GAMES: &str = "ProtectedGameExecutables";
 pub const INTERVAL: &str = "IntervalMinutes";
+pub const AUTOMATIC_UPDATES: &str = "AutomaticUpdates";
 
 /// Where the Xbox Game Bar records the games it has recognised.
 pub const GAME_BAR_GAMES: &str = "System\\GameConfigStore\\Children";
@@ -190,6 +191,8 @@ mod tests {
         );
         assert_eq!(dword(&key, INTERVAL), None);
         assert!(set_dword(&key, INTERVAL, 75));
+        assert!(set_dword(&key, AUTOMATIC_UPDATES, 0));
+        assert_eq!(dword(&key, AUTOMATIC_UPDATES), Some(0));
         assert_eq!(dword(&key, INTERVAL), Some(75));
         assert!(set_dword(&key, INTERVAL, 30));
         assert_eq!(dword(&key, INTERVAL), Some(30));

@@ -8,6 +8,22 @@ Open the water drop and choose **Break every**. Select **30 minutes**, **45 minu
 
 A new choice starts a fresh countdown. Selecting the same interval leaves the deadline alone. A pause, a break already due or a visible break keeps its current timing. The next countdown uses your choice, including after wake, unlock or manual resume. Breaks still last 30 seconds.
 
+## Choose how Drink updates
+
+The macOS and Windows releases and the KDE AppImage check for updates at launch and daily by default. Uncheck **Automatic updates** in the water drop menu to stop these checks and automatic restarts after breaks. Drink remembers the choice. A check already in progress can finish.
+
+**Check for Updates…** still checks for a newer release and installs it after verification. Choose **Restart to Finish Update** to use it. Turning automatic updates back on starts a check immediately.
+
+To prevent even the first check on a work computer, set the preference before launching Drink. Each user can change it later in the menu.
+
+| Platform | Set before first launch |
+| --- | --- |
+| Linux AppImage | Set `AutomaticUpdates=false` under `[General]` in `$XDG_CONFIG_HOME/drink/drink.conf` (normally `~/.config/drink/drink.conf`). |
+| macOS | Run `defaults write io.github.napolitain.drink AutomaticUpdates -bool false`. |
+| Windows | Run `reg.exe add HKCU\Software\io.github.napolitain.drink /v AutomaticUpdates /t REG_DWORD /d 0 /f`. |
+
+On macOS and Windows, `--check-for-updates` still performs a manual check and install. Drink Dev and native Linux packages such as the Nix package have no built-in updater and show no update controls.
+
 ## Run on KDE Plasma
 
 The x86-64 AppImage targets Plasma Wayland on Kubuntu 26.04. It bundles Qt, KDE libraries and the Wayland and SVG plugins. Other distributions need compatible system libraries, including glibc 2.43 or newer, and PipeWire. On NixOS, use the native package below.
@@ -19,7 +35,7 @@ chmod +x ~/Applications/Drink-Linux-KDE-x86_64.AppImage
 ~/Applications/Drink-Linux-KDE-x86_64.AppImage
 ```
 
-The AppImage checks at launch and daily. It uses Bash, curl, OpenSSH's `ssh-keygen`, util-linux's `flock` and GNU coreutils. Drink authenticates the newer image against its architecture and date, checks the version it reports and replaces the file atomically. The running reminder switches over after the next completed break. Choose **Restart to Finish Update** to switch sooner, or **Update Unavailable · Retry** to repeat a failed check. If FUSE is unavailable, launch with `APPIMAGE_EXTRACT_AND_RUN=1` in the environment.
+The AppImage updater uses Bash, curl, OpenSSH's `ssh-keygen`, util-linux's `flock` and GNU coreutils. Drink authenticates the newer image against its architecture and date, checks the version it reports and replaces the file atomically. With automatic updates enabled, the running reminder switches over after the next completed break. Choose **Restart to Finish Update** to switch sooner, or **Update Unavailable · Retry** to repeat a failed check. If FUSE is unavailable, launch with `APPIMAGE_EXTRACT_AND_RUN=1` in the environment.
 
 ### NixOS
 
@@ -43,11 +59,12 @@ On NixOS with the repository's Rust toolchain available, build with `nix-shell -
 
 Open the water drop in the system tray for **Take break now**, **Pause for 1 hour**, **Resume** or **Quit Drink**. Hold Escape for two seconds to end a break early. Drink observes active PipeWire routes from audio sources, including non-default headsets. Recording a speaker monitor allows breaks. A KWin script observes the foreground app while Drink runs. It recognizes desktop entries in the Game category and Steam game window classes such as `steam_app_1234`. The Steam launcher alone allows breaks.
 
-Linux preferences live in `$XDG_CONFIG_HOME/drink/drink.conf`, normally `~/.config/drink/drink.conf`. Drink Dev uses `drink-dev.conf` in the same directory. To protect a game that Plasma cannot identify, add its desktop ID or window class to `ProtectedGames` and relaunch Drink. For example, this file sets a 45-minute interval and protects two games.
+Linux preferences live in `$XDG_CONFIG_HOME/drink/drink.conf`, normally `~/.config/drink/drink.conf`. Drink Dev uses `drink-dev.conf` in the same directory. To protect a game that Plasma cannot identify, add its desktop ID or window class to `ProtectedGames` and relaunch Drink. For example, this file sets a 45-minute interval, turns off automatic AppImage updates and protects two games.
 
 ```ini
 [General]
 IntervalMinutes=45
+AutomaticUpdates=false
 ProtectedGames=org.example.Game, another-game.exe
 ```
 
@@ -57,7 +74,7 @@ If `ProtectedGames` is absent, Drink still reads it from the old `Napolitain/Dri
 
 Drink runs on macOS 14.2 or newer. Download the universal `Drink-macOS.zip` from the [latest GitHub release](https://github.com/Napolitain/drink/releases/latest), unzip it, and move Drink.app to a writable Applications folder such as `~/Applications`. The release supports Apple Silicon and Intel. It is ad-hoc code signed and has no Apple notarization ticket.
 
-Release builds check at launch and daily. The current source downloads public release assets over HTTPS using the curl supplied with macOS. The first release, `v2026.11.25`, was built while the repository was private and uses a signed-in GitHub CLI for its own update checks. Drink checks the archive's Ed25519 signature before extraction, checks the bundle identity, version and macOS code signature, and exchanges the bundles atomically. The new version launches after the next completed break. **Restart to Finish Update** applies it sooner. If a check fails, the menu offers a retry.
+The macOS updater downloads public release assets over HTTPS using the curl supplied with macOS. The first release, `v2026.11.25`, was built while the repository was private and uses a signed-in GitHub CLI for its own update checks. Drink checks the archive's Ed25519 signature before extraction, checks the bundle identity, version and macOS code signature, and exchanges the bundles atomically. With automatic updates enabled, the new version launches after the next completed break. **Restart to Finish Update** applies it sooner. If a check fails, the menu offers a retry.
 
 To switch to a development build, run the following command from the checkout with Apple Command Line Tools and Rust installed:
 
@@ -79,7 +96,7 @@ defaults write io.github.napolitain.drink ProtectedGameBundleIDs -array-add com.
 
 Drink runs on Windows 11. Download `Drink-Windows-x64.zip` from the [latest GitHub release](https://github.com/Napolitain/drink/releases/latest), extract `Drink.exe` and move it to a folder you can write to, such as `%LOCALAPPDATA%\Programs\Drink`. Windows on Arm runs the x64 build through emulation. Releases after `v2026.11.25` include the Windows archive. `Drink.exe` has no Authenticode signature, so SmartScreen asks for confirmation on first launch (**More info → Run anyway**). Smart App Control blocks unsigned apps while it is on.
 
-Release builds check for updates at launch and daily. They use the `curl.exe`, `tar.exe` and OpenSSH `ssh-keygen.exe` that ship with Windows. Drink checks the archive's Ed25519 signature before extraction. The signature namespace names the architecture and version, so a genuine archive cannot be replayed as another release. The running `Drink.exe` is renamed aside and the new one takes its place. The new version launches after the next completed break, and **Restart to Finish Update** applies it sooner. If a check fails, the menu offers a retry.
+The Windows updater uses the `curl.exe`, `tar.exe` and OpenSSH `ssh-keygen.exe` that ship with Windows. Drink checks the archive's Ed25519 signature before extraction. The signature namespace names the architecture and version, so a genuine archive cannot be replayed as another release. The running `Drink.exe` is renamed aside and the new one takes its place. With automatic updates enabled, the new version launches after the next completed break. **Restart to Finish Update** applies it sooner. If a check fails, the menu offers a retry.
 
 To switch to a development build, run the following command from the checkout with Rust, the Visual Studio C++ build tools and PowerShell 7.3 or newer installed:
 

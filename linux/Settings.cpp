@@ -13,6 +13,7 @@ namespace {
 namespace fs = std::filesystem;
 constexpr std::string_view general = "[General]";
 constexpr std::string_view interval = "IntervalMinutes";
+constexpr std::string_view automatic = "AutomaticUpdates";
 
 fs::path configHome() {
     const auto *xdg = std::getenv("XDG_CONFIG_HOME");
@@ -159,6 +160,15 @@ std::uint32_t Settings::intervalMinutes() const {
 
 bool Settings::saveInterval(std::uint32_t minutes) const {
     return saveValue(file, interval, std::to_string(minutes));
+}
+
+bool Settings::automaticUpdates() const {
+    const auto value = readValue(file, automatic);
+    return !value || *value == "true" || *value == "1";
+}
+
+bool Settings::saveAutomaticUpdates(bool enabled) const {
+    return saveValue(file, automatic, enabled ? "true" : "false");
 }
 
 std::vector<std::string> Settings::protectedGames() const {

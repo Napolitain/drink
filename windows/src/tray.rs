@@ -284,7 +284,9 @@ mod tests {
             paused: false,
             interval_minutes: 75,
         };
-        let list = entries("Drink", &status, Some(Updates::Checking));
+        let mut updates = Updates::new(true);
+        assert_eq!(updates.request(false), crate::menu::Request::Check);
+        let list = entries("Drink", &status, Some(updates));
         let menu = build_menu(&list).unwrap_or_else(|| unreachable!());
         let text = |index: i32| {
             let mut buffer = [0u16; 64];
@@ -300,16 +302,18 @@ mod tests {
             String::from_utf16_lossy(&buffer[..usize::try_from(len).unwrap_or(0)])
         };
         // SAFETY: counts items of a live menu.
-        assert_eq!(unsafe { GetMenuItemCount(Some(*menu)) }, 9);
+        assert_eq!(unsafe { GetMenuItemCount(Some(*menu)) }, 10);
         assert_eq!(text(0), "Next break in 30 min");
         assert_eq!(text(1), "Microphone status unavailable");
         assert_eq!(text(3), "Take break now");
         assert_eq!(text(5), "Break every");
-        assert_eq!(text(7), "Checking for Updates…");
-        assert_eq!(text(8), "Quit Drink");
+        assert_eq!(text(7), "Automatic updates");
+        assert_eq!(text(8), "Checking for Updates…");
+        assert_eq!(text(9), "Quit Drink");
         // SAFETY: the popup and its child are alive while we inspect them.
         unsafe {
             let submenu = GetSubMenu(*menu, 5);
+            assert_ne!(GetMenuState(*menu, 7, MF_BYPOSITION) & MF_CHECKED.0, 0);
             assert_eq!(GetMenuItemCount(Some(submenu)), 5);
             for (index, minutes) in (0..5).zip(drink_core::INTERVAL_MINUTES) {
                 assert_eq!(GetMenuItemID(submenu, index), minutes);

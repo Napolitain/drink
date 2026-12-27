@@ -221,7 +221,7 @@ static BOOL isGame(NSRunningApplication *app) {
 
     if (hadOverlay && !s.visible() && !s.pending() && !s.paused() &&
         self.present && !self.blocked)
-        [_updater restartIfUpdated];
+        [_updater breakFinished];
     [_timer invalidate];
     _timer = nil;
     uint64_t deadline = s.deadline();

@@ -1,9 +1,11 @@
 // Run through tests/plasma-session so the lock service, audio routing and
 // foreground changes all belong to this disposable compositor.
 #include "plasma.h"
+#include "AppImageUpdate.h"
 #include "Drink.h"
 #include <QApplication>
 #include <QDBusConnection>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QProcess>
@@ -58,6 +60,59 @@ static void checkIntervals() {
     choices.first()->trigger();
     require(action("Next break in 30 min") != nullptr,
             "restore default interval");
+}
+
+static void prepareImage() {
+    // Let the real updater identify this test program as a mounted AppImage.
+    // The empty outer file and config are private to the disposable session.
+    const auto root = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    const auto image = root + "/Drink.AppImage";
+    require(QDir().mkpath(root + "/usr/bin") &&
+                QFile::link(QCoreApplication::applicationFilePath(),
+                            root + "/usr/bin/drink-kde") &&
+                QFile(image).open(QIODevice::NewOnly | QIODevice::WriteOnly),
+            "private AppImage paths");
+    QCoreApplication::setApplicationVersion("2025.01.01");
+    qputenv("APPDIR", QFile::encodeName(root));
+    qputenv("APPIMAGE", QFile::encodeName(image));
+    require(drink::Settings(false).saveAutomaticUpdates(false),
+            "disable before launch");
+}
+
+static void checkUpdateMenu(const kde::AppImageUpdate &updates) {
+    auto *toggle = action("Automatic updates");
+    auto *manual = action("Check for Updates");
+    require(toggle != nullptr && toggle->isCheckable() &&
+                !toggle->isChecked() && manual != nullptr &&
+                manual->isEnabled(),
+            "opted out with manual checks available");
+    toggle->trigger();
+    require(toggle->isChecked() && updates.automatic() &&
+                drink::Settings(false).automaticUpdates(),
+            "enable automatic updates");
+    toggle->trigger();
+    require(!toggle->isChecked() && !updates.automatic() &&
+                !drink::Settings(false).automaticUpdates() &&
+                manual->isEnabled(),
+            "disable automatic updates without losing manual checks");
+}
+
+static void checkManagedOptOut(const kde::AppImageUpdate &updates) {
+    const auto configPath =
+        qEnvironmentVariable("XDG_CONFIG_HOME") + "/drink/drink.conf";
+    const auto managed = configPath + ".managed";
+    require(QFile::rename(configPath, managed) &&
+                QFile::link(managed, configPath),
+            "link managed preferences");
+    auto *toggle = action("Automatic updates");
+    toggle->trigger();
+    auto *error = action("Could not save setting");
+    require(!toggle->isChecked() && !updates.automatic() && error != nullptr &&
+                error->isVisible() &&
+                QFile::symLinkTarget(configPath) == managed,
+            "a failed write keeps the managed opt-out and reports the error");
+    require(QFile::remove(configPath) && QFile::rename(managed, configPath),
+            "restore writable preferences");
 }
 
 static void until(auto predicate, const char *reason) {
@@ -125,9 +180,15 @@ static int exercise() {
     QElapsedTimer elapsed;
     elapsed.start();
     std::uint64_t offset = 0;
-    kde::Drink drink(false, nullptr, [&] {
+    prepareImage();
+    kde::AppImageUpdate updates;
+    qunsetenv("APPDIR");
+    qunsetenv("APPIMAGE");
+    kde::Drink drink(false, &updates, [&] {
         return static_cast<std::uint64_t>(elapsed.elapsed()) + offset;
     });
+    checkUpdateMenu(updates);
+    checkManagedOptOut(updates);
     const auto *original = bus.objectRegisteredAt("/Foreground");
     require(original != nullptr, "foreground observer registered");
     {

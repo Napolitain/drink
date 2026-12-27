@@ -6,7 +6,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Werror)
 
-find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets DBus)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Core Widgets DBus)
 find_package(LayerShellQt 6.6 REQUIRED)
 find_package(KF6Service REQUIRED)
 find_package(KF6StatusNotifierItem 6.14 REQUIRED)
@@ -30,12 +30,18 @@ target_include_directories(drink-audio PUBLIC "${PROJECT_SOURCE_DIR}")
 add_library(drink-settings STATIC Settings.cpp)
 target_include_directories(drink-settings PUBLIC "${PROJECT_SOURCE_DIR}")
 
-add_library(drink-plasma STATIC kde/AppImageUpdate.cpp kde/BreakWindows.cpp kde/Drink.cpp kde/Foreground.cpp
+add_library(drink-appimage STATIC kde/AppImageUpdate.cpp)
+set_target_properties(drink-appimage PROPERTIES AUTOMOC ON)
+target_include_directories(drink-appimage PUBLIC kde)
+target_link_libraries(drink-appimage PUBLIC Qt6::Core PRIVATE drink-settings)
+
+add_library(drink-plasma STATIC kde/BreakWindows.cpp kde/Drink.cpp kde/Foreground.cpp
     kde/Instance.cpp kde/Session.cpp)
 set_target_properties(drink-plasma PROPERTIES AUTOMOC ON)
 add_dependencies(drink-plasma scheduler)
 target_include_directories(drink-plasma PUBLIC kde "${cargo_target}/cxxbridge")
-target_link_libraries(drink-plasma PUBLIC drink-audio drink-settings Qt6::Widgets Qt6::DBus KF6::StatusNotifierItem
+target_link_libraries(drink-plasma
+    PUBLIC drink-audio drink-settings drink-appimage Qt6::Widgets Qt6::DBus KF6::StatusNotifierItem
     PRIVATE LayerShellQt::Interface KF6::Service "${bridge}" ${CMAKE_DL_LIBS})
 
 function(drink_executable target version)
@@ -94,7 +100,7 @@ if(BUILD_TESTING)
     add_test(NAME preferences COMMAND settings-test)
     if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
         add_executable(appimage-update-test tests/appimage-update.cpp)
-        target_link_libraries(appimage-update-test PRIVATE drink-plasma)
+        target_link_libraries(appimage-update-test PRIVATE drink-appimage)
         add_test(NAME appimage-update COMMAND bash "${PROJECT_SOURCE_DIR}/tests/appimage-update"
             "$<TARGET_FILE:appimage-update-test>" "$<TARGET_FILE:Qt6::rcc>")
     endif()

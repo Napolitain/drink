@@ -6,5 +6,5 @@ UpdateResult InstallLatestRelease(NSURL *bundle);
 
 @interface ReleaseUpdater : NSObject
 - (instancetype)initWithMenu:(NSMenu *)menu;
-- (void)restartIfUpdated;
+- (void)breakFinished;
 @end
